@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Anonim Firebase Chat</title>
+<style>
+body, html { margin:0; padding:0; height:100%; width:100%; font-family: Arial; background:#0f0f0f; overflow:hidden; }
+canvas { position:absolute; top:0; left:0; width:100%; height:100%; z-index:0; }
+
+#chatContainer { position:relative; z-index:1; display:flex; flex-direction:column; height:100%; padding:10px; }
+#menuBtn { position:absolute; top:10px; left:10px; z-index:2; background:#0066ff; color:white; border:none; padding:10px 14px; border-radius:25px; cursor:pointer; }
+#menu { position:absolute; top:50px; left:10px; background:rgba(30,30,30,0.95); color:white; padding:10px; border-radius:25px; display:none; flex-direction:column; gap:8px; z-index:2; width:220px; }
+#messages { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; min-height:0; margin-top:50px; }
+.msg { max-width:80%; padding:12px 18px; border-radius:25px; word-wrap:break-word; background:#222; color:#fff; text-shadow:0 0 3px #fff; position:relative; display:flex; align-items:center; gap:8px; }
+.msg.self { align-self:flex-end; background:#0066ff; text-shadow:0 0 3px #06f; }
+.msg img.msgProfile { width:28px; height:28px; border-radius:50%; object-fit:cover; }
+.msg img.msgPhoto, .msg img.stickerImg { max-width:150px; border-radius:20px; }
+.msg span.delBtn { cursor:pointer; font-weight:bold; color:red; }
+
+#inputBox { display:flex; padding:10px; gap:8px; background: rgba(30,30,30,0.8); border-radius:25px; align-items:center; flex-wrap:nowrap; }
+#msgInput { flex:1 1 auto; min-width:0; padding:12px; border:none; border-radius:25px; outline:none; background:#2a2a2a; color:white; }
+#sendBtn, #stickerBtn, #photoBtn, #uploadStickerBtn, #changeProfileBtn, #changeThemeBtn, #clearMsgsBtn { 
+    flex-shrink:0; background:#0066ff; color:white; border:none; padding:10px 14px; border-radius:25px; cursor:pointer; 
+}
+#sendBtn:hover, #stickerBtn:hover, #photoBtn:hover, #uploadStickerBtn:hover, #changeProfileBtn:hover, #changeThemeBtn:hover, #clearMsgsBtn:hover { background:#0050d4; }
+
+#stickerPicker { position:absolute; bottom:70px; left:10px; background:rgba(30,30,30,0.95); color:white; padding:10px; border-radius:25px; display:none; flex-wrap:wrap; gap:6px; z-index:3; max-width:300px; max-height:200px; overflow-y:auto; }
+.stickerItem { cursor:pointer; font-size:28px; border-radius:50%; padding:4px; }
+
+#credit { position:absolute; bottom:5px; right:10px; color:#fff; font-size:12px; z-index:2; opacity:0.7; }
+</style>
+</head>
+<body>
+
+<canvas id="ribbons"></canvas>
+
+<div id="chatContainer">
+  <button id="menuBtn">☰ Menü</button>
+  <div id="menu">
+    <button id="changeProfileBtn">Profil Değiştir</button>
+    <button id="changeThemeBtn">Tema Seç</button>
+    <button id="clearMsgsBtn">Mesajları Temizle</button>
+    <button id="uploadStickerBtn">Çıkartma Yükle</button>
+    <div>Hakkında: Anonim Chat</div>
+  </div>
+
+  <div id="messages"></div>
+
+  <div id="inputBox">
+    <button id="stickerBtn">🎨</button>
+    <button id="photoBtn">📷</button>
+    <input id="msgInput" type="text" placeholder="Mesajını yaz...">
+    <button id="sendBtn">Gönder</button>
+  </div>
+
+  <div id="stickerPicker"></div>
+  <div id="credit">Credit: Diva</div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-app.js";
+import { getDatabase, ref, push, onChildAdded, onChildRemoved, remove } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyB0hUkrqiHCkN1bkWOxY-uQm2gBW0VtHEE",
+  authDomain: "anonimchat-1d052.firebaseapp.com",
+  databaseURL: "https://anonimchat-1d052-default-rtdb.firebaseio.com",
+  projectId: "anonimchat-1d052",
+  storageBucket: "anonimchat-1d052.appspot.com",
+  messagingSenderId: "756768126527",
+  appId: "1:756768126527:web:17cdbab3d5c4f554572a8a",
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const msgsRef = ref(db, "messages");
+
+let anonId = localStorage.getItem("anonId");
+if(!anonId){ anonId="id_"+Math.random().toString(36).substr(2,9); localStorage.setItem("anonId", anonId); }
+
+let profileImgSrc = localStorage.getItem("profileImg") || "https://via.placeholder.com/40";
+
+const menuBtn = document.getElementById("menuBtn");
+const menu = document.getElementById("menu");
+menuBtn.addEventListener("click", ()=>{ menu.style.display = menu.style.display==="flex"?"none":"flex"; });
+document.getElementById("changeProfileBtn").addEventListener("click", ()=>{
+  const url = prompt("Profil fotoğrafı URL gir:");
+  if(url){ profileImgSrc=url; localStorage.setItem("profileImg", url); }
+});
+document.getElementById("changeThemeBtn").addEventListener("click", ()=>{
+  const theme = prompt("Tema seç: dark, light, neon");
+  if(theme){ document.body.className=theme; }
+});
+document.getElementById("clearMsgsBtn").addEventListener("click", ()=>{ document.getElementById("messages").innerHTML=""; });
+
+document.getElementById("uploadStickerBtn").addEventListener("click", ()=>{
+  const input = document.createElement("input");
+  input.type = "file"; input.accept = "image/png";
+  input.onchange = e => {
+    const file = e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = () => { push(msgsRef, {stickerImg: reader.result, anonId, profileImg: profileImgSrc}); };
+    reader.readAsDataURL(file);
+  };
+  input.click();
+});
+
+const messagesDiv = document.getElementById("messages");
+const msgInput = document.getElementById("msgInput");
+const sendBtn = document.getElementById("sendBtn");
+
+function addMessageToDOM(msgObj){
+  const div=document.createElement("div");
+  div.className="msg "+(msgObj.anonId===anonId?"self":"other");
+  div.dataset.key = msgObj.key;
+
+  const img=document.createElement("img"); img.src=msgObj.profileImg; img.className="msgProfile"; div.appendChild(img);
+
+  const span=document.createElement("span"); span.textContent=msgObj.msg||""; div.appendChild(span);
+
+  if(msgObj.photo){ const photoEl=document.createElement("img"); photoEl.src=msgObj.photo; photoEl.className="msgPhoto"; div.appendChild(photoEl); }
+  if(msgObj.sticker){ const stickerEl=document.createElement("span"); stickerEl.textContent=msgObj.sticker; stickerEl.style.fontSize="28px"; div.appendChild(stickerEl); }
+  if(msgObj.stickerImg){ const stickerEl=document.createElement("img"); stickerEl.src = msgObj.stickerImg; stickerEl.className="stickerImg"; div.appendChild(stickerEl); }
+
+  if(msgObj.anonId===anonId){
+    const delBtn=document.createElement("span"); delBtn.textContent=" ❌";
+    delBtn.onclick = ()=>{ remove(ref(db,"messages/"+msgObj.key)).catch(err=>console.error(err)); };
+    div.appendChild(delBtn);
+  }
+
+  messagesDiv.appendChild(div);
+  messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+onChildAdded(msgsRef, snapshot=>{
+  const data = snapshot.val();
+  data.key = snapshot.key;
+  addMessageToDOM(data);
+});
+onChildRemoved(msgsRef, snapshot=>{
+  const key = snapshot.key;
+  const msgDiv = document.querySelector(`.msg[data-key='${key}']`);
+  if(msgDiv) msgDiv.remove();
+});
+
+sendBtn.addEventListener("click", ()=>{
+  const text = msgInput.value.trim();
+  if(!text) return;
+  push(msgsRef,{msg:text, anonId, profileImg:profileImgSrc});
+  msgInput.value="";
+});
+msgInput.addEventListener("keyup",(e)=>{ if(e.key==="Enter") sendBtn.click(); });
+
+const canvas=document.getElementById("ribbons"); const ctx=canvas.getContext("2d");
+let ribbons=[]; const ribbonCount=25;
+function resizeCanvas(){ canvas.width=window.innerWidth; canvas.height=window.innerHeight; }
+window.addEventListener("resize", resizeCanvas); resizeCanvas();
+for(let i=0;i<ribbonCount;i++){ ribbons.push({x:Math.random()*canvas.width,y:Math.random()*canvas.height,speed:Math.random()*1+0.5,emoji:"🎀",fontSize:Math.random()*30+20}); }
+function drawRibbons(){ ctx.clearRect(0,0,canvas.width,canvas.height); for(let r of ribbons){ ctx.font=r.fontSize+"px sans-serif"; ctx.fillText(r.emoji,r.x,r.y); } }
+function updateRibbons(){ for(let r of ribbons){ r.y+=r.speed; if(r.y>canvas.height){ r.y=-r.fontSize; r.x=Math.random()*canvas.width; } } }
+function loop(){ drawRibbons(); updateRibbons(); requestAnimationFrame(loop); }
+loop();
+
+const stickerBtn=document.getElementById("stickerBtn"); 
+const stickerPicker=document.getElementById("stickerPicker");
+const stickers=["🎉","🎁","❤️","💎","🎀","🍕"];
+stickers.forEach(s=>{ const span=document.createElement("span"); span.textContent=s; span.className="stickerItem"; span.onclick=()=>{ push(msgsRef,{sticker:s,anonId,profileImg:profileImgSrc}); stickerPicker.style.display="none"; }; stickerPicker.appendChild(span); });
+stickerBtn.addEventListener("click",()=>{ stickerPicker.style.display=stickerPicker.style.display==="flex"?"none":"flex"; stickerPicker.style.flexDirection="row"; });
+
+const photoBtn=document.getElementById("photoBtn");
+photoBtn.addEventListener("click",()=>{ const url=prompt("Fotoğraf URL gir:"); if(url) push(msgsRef,{photo:url,anonId,profileImg:profileImgSrc}); });
+
+</script>
+</body>
+</html>ick",()=>{ const url=prompt("Fotoğraf URL gir:"); if(url) push(msgsRef,{photo:url,anonId,profileImg:profileImgSrc}); });
+
+</script>
+</body>
+</html>,"🎀","🍕"];
+stickers.forEach(s=>{ const span=document.createElement("span"); span.textContent=s; span.className="stickerItem"; span.onclick=()=>{ push(msgsRef,{sticker:s,anonId,profileImg:profileImgSrc}); stickerPicker.style.display="none"; }; stickerPicker.appendChild(span); });
+stickerBtn.addEventListener("click",()=>{ stickerPicker.style.display=stickerPicker.style.display==="flex"?"none":"flex"; stickerPicker.style.flexDirection="row"; });
+
+// Fotoğraf
+const photoBtn=document.getElementById("photoBtn");
+photoBtn.addEventListener("click",()=>{ const url=prompt("Fotoğraf URL gir:"); if(url) push(msgsRef,{photo:url,anonId,profileImg:profileImgSrc}); });
+
+</script>
+</body>
+</html>
